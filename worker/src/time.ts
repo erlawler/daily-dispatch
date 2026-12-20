@@ -31,17 +31,28 @@ export interface DayBounds {
   horizonEnd: string;
 }
 
-// RFC3339 boundaries for "today" and the next 7 days, anchored in `tz`.
+// Increment calendar dates rather than adding 24 hours to a local instant.
+function dateAfter(date: string, days: number): string {
+  const cursor = new Date(date + 'T00:00:00Z');
+  cursor.setUTCDate(cursor.getUTCDate() + days);
+  return cursor.toISOString().slice(0, 10);
+}
+
+// Resolve each boundary independently. A Central time day can be 23 or 25 hours.
+function midnight(date: string, tz: string): string {
+  const wall = date + 'T00:00:00';
+  const guess = offsetFor(tz, new Date(wall + 'Z'));
+  return wall + offsetFor(tz, new Date(wall + guess));
+}
+
 export function dayBounds(tz: string, now = new Date()): DayBounds {
-  const off = offsetFor(tz, now);
   const today = localDate(tz, now);
-  const tomorrow = localDate(tz, new Date(now.getTime() + 24 * 3600 * 1000));
-  const weekOut = localDate(tz, new Date(now.getTime() + 8 * 24 * 3600 * 1000));
+  const tomorrow = midnight(dateAfter(today, 1), tz);
   return {
-    todayStart: `${today}T00:00:00${off}`,
-    todayEnd: `${tomorrow}T00:00:00${off}`,
-    horizonStart: `${tomorrow}T00:00:00${off}`,
-    horizonEnd: `${weekOut}T00:00:00${off}`,
+    todayStart: midnight(today, tz),
+    todayEnd: tomorrow,
+    horizonStart: tomorrow,
+    horizonEnd: midnight(dateAfter(today, 8), tz),
   };
 }
 
@@ -95,7 +106,7 @@ export function formatTime(iso: string, tz: string): string {
 // "Tomorrow" or short day + date like "Tue · May 26", anchored in `tz`.
 export function dayAndDate(iso: string, tz: string, now = new Date()): string {
   const target = localDate(tz, new Date(iso));
-  const tomorrow = localDate(tz, new Date(now.getTime() + 24 * 3600 * 1000));
+  const tomorrow = dateAfter(localDate(tz, now), 1);
   if (target === tomorrow) return 'Tomorrow';
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,

@@ -97,3 +97,15 @@ describe('formatters', () => {
     expect(weekdayName(TZ, new Date('2026-05-25T21:00:00Z'))).toBe('Monday');
   });
 });
+
+describe('coverage on offset changes', () => {
+  it.each([
+    ['2026-03-08T21:00:00Z', 23, '2026-03-09T00:00:00-05:00'],
+    ['2026-11-01T18:00:00Z', 25, '2026-11-02T00:00:00-06:00'],
+  ] as const)('uses the whole local day at %s', (iso, hours, next) => {
+    const b = dayBounds(TZ, new Date(iso));
+    expect(b.todayEnd).toBe(next);
+    expect(b.todayEnd).toBe(b.horizonStart);
+    expect(Date.parse(b.todayEnd) - Date.parse(b.todayStart)).toBe(hours * 3600 * 1000);
+  });
+});

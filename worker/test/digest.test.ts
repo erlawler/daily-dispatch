@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { decideDigest } from '../src/digest';
+import { decideDelivery, decideDigest, downSources } from '../src/digest';
 
 const TZ = 'America/Chicago';
 
@@ -99,5 +99,80 @@ describe('decideDigest — at most one digest per day', () => {
     const d = decideDigest(TZ, '2026-08-14', at('2026-08-17T12:00:00Z')); // Monday
     expect(d.send).toBe(true);
     expect(d.date).toBe('2026-08-17');
+  });
+});
+
+describe('decideDelivery | hold an incomplete digest for a whole one', () => {
+  it('sends immediately when every source answered', () => {
+    const d = decideDelivery(TZ, [], at('2026-08-14T12:00:00Z')); // 7am CDT
+    expect(d.send).toBe(true);
+    expect(d.reason).toBe('complete');
+  });
+
+  // Regression guard for 2026-08-14: Google was unreachable at 7am, the build
+  // still succeeded, and the digest went out with no Schedule section at all.
+  it('holds the 7am send when a source is unreachable', () => {
+    const d = decideDelivery(TZ, ['google'], at('2026-08-14T12:00:00Z')); // 7am CDT
+    expect(d.send).toBe(false);
+    expect(d.reason).toContain('google');
+    expect(d.reason).toContain('8:00 local');
+  });
+
+  it('holds again at 8am if the source is still down', () => {
+    const d = decideDelivery(TZ, ['google'], at('2026-08-14T13:00:00Z')); // 8am CDT
+    expect(d.send).toBe(false);
+    expect(d.reason).toContain('9:00 local');
+  });
+
+  it('sends degraded at 9am rather than skipping the morning entirely', () => {
+    const d = decideDelivery(TZ, ['google'], at('2026-08-14T14:00:00Z')); // 9am CDT
+    expect(d.send).toBe(true);
+    expect(d.reason).toContain('last fire');
+  });
+
+  it('names every unreachable source in the hold reason', () => {
+    const d = decideDelivery(TZ, ['google', 'spotify'], at('2026-08-14T12:00:00Z'));
+    expect(d.reason).toContain('google, spotify');
+  });
+
+  // The cron window lands on 7, 8 and 9 local under both offsets, so the same
+  // hour test has to hold in winter.
+  it('winter: holds at 7am CST and still sends at 9am CST', () => {
+    expect(decideDelivery(TZ, ['google'], at('2026-01-16T13:00:00Z')).send).toBe(false);
+    expect(decideDelivery(TZ, ['google'], at('2026-01-16T14:00:00Z')).send).toBe(false);
+    expect(decideDelivery(TZ, ['google'], at('2026-01-16T15:00:00Z')).send).toBe(true);
+  });
+});
+
+describe('holding leaves the day open for the next fire', () => {
+  // The point of the fix: a held 7am run writes no day-marker, so the 8am fire
+  // is free to build again. Before this, the degraded 7am send claimed the day
+  // and every catch-up read "already sent today".
+  it('8am still sends after a 7am hold wrote no marker', () => {
+    const held = decideDelivery(TZ, ['google'], at('2026-08-14T12:00:00Z'));
+    expect(held.send).toBe(false);
+
+    const next = decideDigest(TZ, null, at('2026-08-14T13:00:00Z')); // marker never written
+    expect(next.send).toBe(true);
+    expect(next.reason).toContain('catch-up');
+
+    const recovered = decideDelivery(TZ, [], at('2026-08-14T13:00:00Z'));
+    expect(recovered.send).toBe(true);
+  });
+
+  it('a digest that did go out still blocks the rest of the morning', () => {
+    expect(decideDigest(TZ, '2026-08-14', at('2026-08-14T13:00:00Z')).send).toBe(false);
+  });
+});
+
+describe('downSources', () => {
+  const data = (sources: Record<string, string>) => ({ sources }) as never;
+
+  it('lists only the sources that errored', () => {
+    expect(downSources(data({ google: 'error', notion: 'ok', todoist: 'ok' }))).toEqual(['google']);
+  });
+
+  it('is empty when everything is healthy', () => {
+    expect(downSources(data({ google: 'ok', notion: 'ok' }))).toEqual([]);
   });
 });

@@ -6,7 +6,11 @@ import { fetchTodoist } from './services/todoist';
 import { fetchSpotify } from './services/spotify';
 import { synthesizeGlance } from './synthesize';
 
-export type SourceStatus = 'ok' | 'error';
+export type SourceStatus = 'ok' | 'partial' | 'error';
+export type Sections = Record<
+  'calendar' | 'horizon' | 'emails' | 'files' | 'tasks' | 'notion' | 'spotify',
+  SourceStatus
+>;
 export interface Sources {
   google: SourceStatus;
   notion: SourceStatus;
@@ -15,6 +19,7 @@ export interface Sources {
 }
 
 export async function buildDashboard(env: Env) {
+  const start = Date.now();
   const [google, notion, todoist, spotify] = await Promise.all([
     fetchGoogle(env),
     fetchNotion(env),
@@ -27,11 +32,15 @@ export async function buildDashboard(env: Env) {
   const sources: Sources = {
     google: google.ok ? 'ok' : 'error',
     notion: notion.ok ? 'ok' : 'error',
-    todoist: todoist.ok ? 'ok' : 'error',
+    todoist: !todoist.ok ? 'error' : todoist.partial ? 'partial' : 'ok',
     spotify: spotify.ok ? 'ok' : 'error',
   };
 
+  const sections: Sections = {
+    ...google.sections, tasks: sources.todoist, notion: sources.notion, spotify: sources.spotify,
+  };
   const data = {
+    sections,
     calendar: google.calendar,
     horizon: google.horizon,
     emails: google.emails,
@@ -41,8 +50,13 @@ export async function buildDashboard(env: Env) {
     spotify: { playing: spotify.playing, recent: spotify.recent },
   };
 
-  const glance = await synthesizeGlance(data, env);
-  return { glance, ...data, sources, generated_at: new Date().toISOString() };
+  const summary = await synthesizeGlance(data, env);
+  const elapsedMs = Math.max(0, Date.now() - start);
+  // One event per fresh build. No provider content, links, identities or tokens.
+  console.log(JSON.stringify({ event: 'briefing_build', mode: summary.mode, elapsedMs,
+    calledModel: ['model', 'fallback'].includes(summary.mode),
+    incomplete: Object.values(sections).filter(s => s !== 'ok').length }));
+  return { ...summary, ...data, sources, generated_at: new Date().toISOString(), elapsedMs };
 }
 
 export type DashboardData = Awaited<ReturnType<typeof buildDashboard>>;

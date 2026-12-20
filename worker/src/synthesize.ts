@@ -1,24 +1,18 @@
 import { providerFetch } from './http';
-// One short editorial "glance" sentence, synthesized by Claude Haiku.
-// Deliberately tiny: we only synthesize the single sentence, not the whole dashboard.
 import type { Env } from './index';
+import { counts, gaps, factSummary, type Briefing, type Lead } from '../../frontend/facts.mjs';
 
-interface DashboardData {
-  calendar: { time: string; title: string }[];
-  emails: unknown[];
-  tasks: unknown[];
-  spotify: { playing: { track: string } | null };
-}
-
-export async function synthesizeGlance(data: DashboardData, env: Env): Promise<string> {
-  const firstEvent = data.calendar[0];
-  const facts = [
-    `${data.calendar.length} events today`,
-    firstEvent ? `first at ${firstEvent.time}: ${firstEvent.title}` : 'no scheduled events',
-    `${data.emails.length} recent emails`,
-    `${data.tasks.length} tasks due`,
-    data.spotify.playing ? `now playing ${data.spotify.playing.track}` : 'nothing playing',
-  ].join('; ');
+// The model can select emphasis. It cannot supply text, counts, priorities or actions.
+export async function synthesizeGlance(data: Briefing, env: Env) {
+  const facts = counts(data);
+  const choices = (['calendar', 'tasks', 'emails'] as Lead[]).filter(key => facts[key] > 0);
+  const fallback = facts.overdue || facts.highPriority ? 'tasks' : (choices[0] ?? 'calendar');
+  const result = (mode: 'incomplete' | 'rules' | 'fallback' | 'model', lead: Lead = fallback) =>
+    ({ glance: factSummary(data, lead), emphasis: lead, mode });
+  if (gaps(data).length) return result('incomplete');
+  if (choices.length < 2 || facts.overdue || facts.highPriority || !env.ANTHROPIC_API_KEY) {
+    return result('rules');
+  }
 
   try {
     const resp = await providerFetch('https://api.anthropic.com/v1/messages', {
@@ -30,19 +24,22 @@ export async function synthesizeGlance(data: DashboardData, env: Env): Promise<s
       },
       body: JSON.stringify({
         model: 'claude-haiku-4-5-20251001',
-        max_tokens: 80,
-        system:
-          'You write one calm, present-tense sentence summarizing the day at a glance. ' +
-          'Address the reader as "you". Never write in the first person: no "I", "my", or "we". ' +
-          'No em dashes. No preamble. Return only the sentence.',
-        messages: [{ role: 'user', content: `Today: ${facts}.` }],
+        max_tokens: 12,
+        system: 'Choose a lead for a daily briefing. Prefer commitments over inbox volume. ' +
+          'Return exactly one token from choices. No explanation.',
+        messages: [{ role: 'user', content: JSON.stringify({ choices, facts }) }],
       }),
     });
-
-    if (!resp.ok) return '';
-    const data2 = (await resp.json()) as { content?: { text?: string }[] };
-    return data2.content?.[0]?.text?.trim() ?? '';
+    if (!resp.ok) return result('fallback');
+    const response = await resp.json() as {
+      content?: {type?: string; text?: string}[]; stop_reason?: string;
+    };
+    const content = response?.content;
+    if (response?.stop_reason !== 'end_turn' || !Array.isArray(content) ||
+        content.length !== 1 || content[0]?.type !== 'text') return result('fallback');
+    const lead = choices.find(key => key === content[0].text?.trim());
+    return lead ? result('model', lead) : result('fallback');
   } catch {
-    return '';
+    return result('fallback');
   }
 }

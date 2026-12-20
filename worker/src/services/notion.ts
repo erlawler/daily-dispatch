@@ -46,6 +46,7 @@ export async function fetchNotion(env: Env): Promise<NotionResult> {
     });
     if (!resp.ok) return { ok: false, items: [] };
     const data = (await resp.json()) as { results?: any[] };
+    if (!Array.isArray(data.results)) throw new Error('Missing note data');
     return {
       ok: true,
       items: (data.results ?? []).map((r) => ({

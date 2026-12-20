@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-__SCRIPT_HASH__'; style-src 'sha256-__STYLE_HASH__'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Daily Dispatch | Interactive sample edition</title>
+<style>__STYLES__</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="strip"><strong>Interactive sample</strong><span>All records are fictional</span></div>
+    <div class="mast">
+      <svg aria-hidden="true" viewBox="0 0 144 84" width="128" height="74" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M9 56h126M71 5v12M42 14l7 10M19 30l12 6M101 14l-7 10M124 30l-12 6M3 48h18m102 0h18"/>
+        <path fill="#a34c28" stroke="none" d="M39 53a33 33 0 0 1 66 0Z"/>
+        <path d="M20 63h39m11 0h51m-90 8h44m10 0h24M51 79h42"/>
+      </svg>
+      <h1>The Daily <i>Dispatch</i></h1>
+      <p>Tuesday, June 16<br>8:00 AM · Studio edition</p>
+    </div>
+  </header>
+  <div class="controls">
+    <span class="desk-kicker">Try a morning</span>
+    <div role="group" aria-label="Select a sample morning">
+      <button aria-pressed="true" data-case="normal">Launch day</button>
+      <button aria-pressed="false" data-case="deadline">Overdue task</button>
+      <button aria-pressed="false" data-case="outage">Source outage</button>
+      <button aria-pressed="false" data-case="quiet">Quiet day</button>
+    </div>
+    <button id="reset">↺ Reset</button>
+  </div>
+  <section class="lead" aria-live="polite" aria-atomic="true">
+    <div><span class="desk-kicker">The morning question</span><h2 id="question"></h2><p id="guide"></p></div>
+    <div><span class="desk-kicker">At a glance</span><p id="glance"></p></div>
+  </section>
+  <div id="desk"></div>
+  <details id="exercise">
+    <summary>Test your judgment with this briefing</summary>
+    <p>Start a timed check, then choose a response. The answer and elapsed time stay on this page.</p>
+    <button id="begin">Start check</button>
+    <div id="choices"></div>
+    <p role="status" id="verdict"></p>
+  </details>
+  <footer>
+    <p><b>How it works</b> · The demo uses the dashboard’s ranking, summary and review code with fixed records. Live AI and delivery are off. No accounts, storage, analytics or network requests.</p>
+    <p>Change the morning to clear edits and preferences. Copying a reply requires your approval.</p>
+  </footer>
+  <noscript>Enable JavaScript to try this local simulation.</noscript>
+</main>
+<script>__SCRIPT__</script>
+</body>
+</html>

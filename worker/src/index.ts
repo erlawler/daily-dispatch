@@ -1,7 +1,7 @@
 // Worker entry: /api/dashboard route + the morning digest cron.
 import { buildDashboard } from './dashboard';
 import type { DashboardData } from './dashboard';
-import { decideDigest, sendDigest } from './digest';
+import { decideDigest, decideDelivery, downSources, sendDigest } from './digest';
 import { writeCache } from './cache';
 import { apiResponse } from './http';
 import { interactiveDashboard, RefreshCooldown } from './interactive';
@@ -67,9 +67,18 @@ async function runDigest(env: Env): Promise<void> {
     return;
   }
 
+  const delivery = decideDelivery(env.TIMEZONE, downSources(data));
+  if (!delivery.send) {
+    console.log(`digest ${decision.date}: ${delivery.reason}`);
+    return;
+  }
+
   await env.TOKENS.put(DIGEST_STATE_KEY, decision.date);
   const results = await sendDigest(env, data);
-  console.log(`digest ${decision.date}: sent (${decision.reason}): ${results.join('; ')}`);
+  console.log(JSON.stringify({
+    event: 'digest_result', date: decision.date, degraded: downSources(data).length > 0,
+    email: results[0], push: results[1],
+  }));
 
   // The push lands first, the dashboard gets opened second. Warm the cache off
   // this build so that first load of the morning is instant.
