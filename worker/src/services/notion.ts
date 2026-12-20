@@ -10,6 +10,7 @@ export interface NotionItem {
 }
 export interface NotionResult {
   ok: boolean;
+  partial?: boolean;
   items: NotionItem[];
 }
 
@@ -45,11 +46,12 @@ export async function fetchNotion(env: Env): Promise<NotionResult> {
       }),
     });
     if (!resp.ok) return { ok: false, items: [] };
-    const data = (await resp.json()) as { results?: any[] };
+    const data = (await resp.json()) as { results?: any[]; has_more?: boolean; next_cursor?: string | null };
     if (!Array.isArray(data.results)) throw new Error('Missing note data');
     return {
       ok: true,
-      items: (data.results ?? []).map((r) => ({
+      partial: data.results.length === 0 && (!!data.has_more || !!data.next_cursor),
+      items: data.results.map((r) => ({
         title: extractTitle(r),
         sub: r.last_edited_time ? `Edited ${shortDate(r.last_edited_time, env.TIMEZONE)}` : '',
         url: r.url ?? '',

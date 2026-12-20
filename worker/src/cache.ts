@@ -4,7 +4,7 @@
 import type { Env } from './index';
 import type { DashboardData } from './dashboard';
 
-const CACHE_KEY = 'dashboard_payload:v2';
+const CACHE_KEY = 'dashboard_payload:v3';
 
 // Long enough that reloads are instant, short enough that the briefing still
 // reflects a calendar change made a few minutes ago.
