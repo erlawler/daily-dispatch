@@ -9,6 +9,7 @@ The previous summary reduced a failed fetch to an empty list and accepted free t
 | Check | Result and scope |
 | --- | --- |
 | Source state matrix | 2,187 configurations, three states for each of seven sections, checked through dashboard summary, HTML email and push text. No missing expected warning, omitted required core count or forbidden zero in these fixtures. |
+| Source adapters | Five empty pages with conflicting coverage signals initially looked successful. An incomplete Drive search also went unmarked. All six now show incomplete coverage. A complete limited preview can still go out on time. The recovery check allows a later verified zero. |
 | Rejected model responses | 12 of 12 fell back on the first attempt. Includes invalid lead, extra text, truncation, timeout, rate limit and malformed output. |
 | Allowed model response | One mocked valid response changed emphasis while preserving all counts. Only aggregate numbers and eligible keys entered the prompt. |
 | Top priority or abstention | 10 of 10 matched the authored policy. Each ranked item resolved to a source row. Includes an imminent meeting, a stale row, a missed deadline and missing coverage. |
@@ -17,6 +18,12 @@ The previous summary reduced a failed fetch to an empty list and accepted free t
 | Delivery | Mocked 7 a.m. hold, recovery and last-window degraded send. No delivery provider or personal account was contacted in testing. |
 
 These are release invariants on generated states and curated examples. They do not measure population accuracy, semantic recall, live model quality or production delivery. The same tokens can appear in unrelated titles, risk keywords can miss a deceptive request, and previews can omit relevant history. The user should inspect the original before acting.
+
+### Why an empty result needs a second check
+
+The matrix starts after the source adapters assign a status. Separate tests now check that assignment against synthetic provider responses. An empty Gmail, Drive or Notion page with evidence of another page cannot establish that a search returned no records. Gmail's estimate never supplies a displayed count. An incomplete Drive search can still provide useful rows, so the dashboard preserves them alongside a warning. No additional pages or private fields are fetched. Counts for recent mail describe the preview.
+
+The [Gmail list contract](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.threads/list), [Drive list contract](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list) and [Notion pagination guide](https://developers.notion.com/reference/pagination) describe the signals used here. The cases establish how the product responds to those signals. They do not estimate how often the conditions occur.
 
 ## Product measures
 

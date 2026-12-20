@@ -136,22 +136,27 @@ async function fetchEmails(token: string, tz: string) {
         sentByOwner: Array.isArray(last.labelIds) && last.labelIds.includes('SENT'),
       };
     });
-  return { items, partial: items.length !== threads.length };
+  // A preview can have more pages. An empty page with contradictory evidence
+  // cannot establish a quiet inbox. Never use the service estimate as a count.
+  const uncertainEmpty = threads.length === 0 &&
+    (!!list.nextPageToken || (list.resultSizeEstimate != null && list.resultSizeEstimate !== 0));
+  return { items, partial: items.length !== threads.length || uncertainEmpty };
 }
 
-async function fetchFiles(token: string, tz: string): Promise<FileItem[]> {
+async function fetchFiles(token: string, tz: string): Promise<{items: FileItem[]; partial: boolean}> {
   const url =
     'https://www.googleapis.com/drive/v3/files?orderBy=modifiedByMeTime desc&pageSize=10' +
-    '&fields=files(id,name,mimeType,modifiedTime,webViewLink)';
+    '&fields=nextPageToken,incompleteSearch,files(id,name,mimeType,modifiedTime,webViewLink)';
   const res = await gFetch(url, token);
   if (!Array.isArray(res.files) || res.files.some((f: any) => typeof f?.name !== 'string')) {
     throw new Error('Missing file data');
   }
-  return res.files.map((f: any) => ({
+  const items = res.files.map((f: any) => ({
     title: f.name,
     sub: f.modifiedTime ? `Modified ${shortDate(f.modifiedTime, tz)}` : '',
     url: f.webViewLink ?? '',
   }));
+  return { items, partial: !!res.incompleteSearch || (items.length === 0 && !!res.nextPageToken) };
 }
 
 const EMPTY: GoogleData = {
@@ -178,7 +183,7 @@ export async function fetchGoogle(env: Env): Promise<GoogleData> {
   }
   const sections: GoogleData['sections'] = {
     calendar: status(today), horizon: status(upcoming), emails: status(inbox),
-    files: drive.status === 'fulfilled' ? 'ok' : 'error',
+    files: status(drive),
   };
   return {
     ok: Object.values(sections).every((state) => state === 'ok'),
@@ -186,6 +191,6 @@ export async function fetchGoogle(env: Env): Promise<GoogleData> {
     calendar: today.status === 'fulfilled' ? today.value.items : [],
     horizon: upcoming.status === 'fulfilled' ? upcoming.value.items : [],
     emails: inbox.status === 'fulfilled' ? inbox.value.items : [],
-    files: drive.status === 'fulfilled' ? drive.value : [],
+    files: drive.status === 'fulfilled' ? drive.value.items : [],
   };
 }

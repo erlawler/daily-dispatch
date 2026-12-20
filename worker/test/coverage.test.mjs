@@ -3,6 +3,7 @@ import {fetchGoogle} from '../src/services/google';
 import {fetchTodoist} from '../src/services/todoist';
 import {fetchNotion} from '../src/services/notion';
 import {buildDashboard} from '../src/dashboard';
+import {downSources, emailHTML, pushText} from '../src/digest';
 import worker from '../src/index';
 
 const env = {TIMEZONE:'America/Chicago', ANTHROPIC_API_KEY:'synthetic',
@@ -71,6 +72,65 @@ it('keeps the preview and files when the current day fails',async () => {
   expect(result.sections).toEqual({calendar:'error',horizon:'ok',emails:'partial',files:'ok'});
   expect(result.calendar).toHaveLength(0);
   expect(result.horizon).toHaveLength(1);
+});
+
+it.each([
+  ['Gmail', 'emails', {inbox:{threads:[],nextPageToken:'next',resultSizeEstimate:0}}],
+  ['Gmail', 'emails', {inbox:{threads:[],resultSizeEstimate:4}}],
+  ['Gmail', 'emails', {inbox:{resultSizeEstimate:0,nextPageToken:'next'}}],
+  ['Drive', 'files', {files:{files:[],nextPageToken:'next'}}],
+  ['Notion', 'notion', {notes:{results:[],has_more:true,next_cursor:'next'}}],
+])('withholds an unverified %s zero on an uncertain empty page (case %#)',async (label,key,overrides) => {
+  const calls = providers(overrides);
+  vi.stubGlobal('fetch',calls);
+  const d = await buildDashboard(env);
+  expect(d.sections[key]).toBe('partial');
+  expect(d.sources[key === 'notion' ? 'notion' : 'google']).toBe('partial');
+  expect(d.mode).toBe('incomplete');
+  expect(downSources(d)).toEqual([label+' incomplete']);
+  for (const text of [d.glance,emailHTML(d,'Friday','https://example.org/'),pushText(d)]) {
+    expect(text).toContain(label+' incomplete');
+    expect(text).toContain('1 timed event today');
+    expect(text).not.toContain('0 recent primary threads');
+  }
+  expect(calls.mock.calls.some(([url]) => /anthropic|resend|pushover/.test(url))).toBe(false);
+});
+it('checks the Drive search coverage flag and keeps verified file rows',async () => {
+  const calls = providers({files:{files:[{name:'Brief'}],incompleteSearch:true}});
+  vi.stubGlobal('fetch',calls);
+  const d = await buildDashboard(env);
+  expect(d.sections.files).toBe('partial');
+  expect(d.files.map(row=>row.title)).toEqual(['Brief']);
+  expect(d.glance).toContain('Drive incomplete');
+  const query = calls.mock.calls.map(([url])=>new URL(url)).find(u=>u.pathname.endsWith('/files'));
+  expect(query.searchParams.get('fields')).toContain('incompleteSearch');
+  expect(query.searchParams.get('fields')).toContain('nextPageToken');
+});
+it('accepts complete bounded previews with additional pages without delaying the digest',async () => {
+  const list = (length, make) => Array.from({length},(_,i)=>make(i));
+  const calls = providers({
+    inbox:{threads:list(8,i=>({id:'t'+i})),resultSizeEstimate:90,nextPageToken:'next'},
+    files:{files:list(10,i=>({name:'File '+i})),nextPageToken:'next',incompleteSearch:false},
+    notes:{results:list(5,i=>({title:[{plain_text:'Note '+i}]})),has_more:true,next_cursor:'next'},
+  });
+  vi.stubGlobal('fetch',calls);
+  const d = await buildDashboard(env);
+  expect(downSources(d)).toEqual([]);
+  expect(d.glance).toContain('8 recent primary threads');
+  expect(d.glance).not.toContain('90');
+  expect(calls.mock.calls.some(([url])=>/pageToken=|start_cursor=/.test(url))).toBe(false);
+  await scheduled();
+  expect(env.TOKENS.put).toHaveBeenCalledWith('digest_last_sent','2026-08-14');
+});
+it('holds a suspect empty preview and recovers on a verified empty page',async () => {
+  vi.stubGlobal('fetch',providers({inbox:{threads:[],nextPageToken:'next'}}));
+  await scheduled();
+  expect(env.TOKENS.put).not.toHaveBeenCalled();
+  vi.setSystemTime(new Date('2026-08-14T13:00:00Z'));
+  vi.stubGlobal('fetch',providers({inbox:{resultSizeEstimate:0}}));
+  await scheduled();
+  expect(env.TOKENS.put).toHaveBeenCalledWith('digest_last_sent','2026-08-14');
+  expect(JSON.stringify(env.TOKENS.put.mock.calls)).toContain('0 recent primary threads');
 });
 
 async function scheduled() {

@@ -30,8 +30,8 @@ export async function buildDashboard(env: Env) {
   // Per-source health, so a dead token renders as "needs attention" instead of
   // being indistinguishable from a genuinely quiet day.
   const sources: Sources = {
-    google: google.ok ? 'ok' : 'error',
-    notion: notion.ok ? 'ok' : 'error',
+    google: google.ok ? 'ok' : Object.values(google.sections).every(s => s === 'error') ? 'error' : 'partial',
+    notion: !notion.ok ? 'error' : notion.partial ? 'partial' : 'ok',
     todoist: !todoist.ok ? 'error' : todoist.partial ? 'partial' : 'ok',
     spotify: spotify.ok ? 'ok' : 'error',
   };
