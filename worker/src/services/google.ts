@@ -1,10 +1,12 @@
 import { providerFetch } from '../http';
 // Calendar (today + horizon), Gmail (recent threads), Drive (recent files).
+import type { SourceStatus } from '../dashboard';
 import type { Env } from '../index';
 import { getGoogleAccessToken } from '../auth';
 import { dayBounds, formatTime, dayAndDate, shortDate, weekdayIndex } from '../time';
 
 export interface CalendarItem {
+  startsAt: string;
   time: string;
   title: string;
   sub: string;
@@ -19,6 +21,7 @@ export interface EmailItem {
   from: string;
   subject: string;
   snippet: string;
+  sentByOwner: boolean;
 }
 export interface FileItem {
   title: string;
@@ -26,6 +29,7 @@ export interface FileItem {
   url: string;
 }
 export interface GoogleData {
+  sections: Record<'calendar' | 'horizon' | 'emails' | 'files', SourceStatus>;
   ok: boolean;
   calendar: CalendarItem[];
   horizon: HorizonItem[];
@@ -51,41 +55,28 @@ function timedEvents(items: GEvent[]): GEvent[] {
   return items.filter((e) => e.start?.dateTime && e.transparency !== 'transparent');
 }
 
-async function fetchCalendar(token: string, tz: string): Promise<{
-  calendar: CalendarItem[];
-  horizon: HorizonItem[];
-}> {
+async function fetchCalendar(token: string, tz: string, upcoming: boolean) {
   const b = dayBounds(tz);
-  const base = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
-
-  const todayUrl =
-    `${base}?singleEvents=true&orderBy=startTime` +
-    `&timeMin=${encodeURIComponent(b.todayStart)}&timeMax=${encodeURIComponent(b.todayEnd)}`;
-  const horizonUrl =
-    `${base}?singleEvents=true&orderBy=startTime&maxResults=10` +
-    `&timeMin=${encodeURIComponent(b.horizonStart)}&timeMax=${encodeURIComponent(b.horizonEnd)}`;
-
-  const [todayRes, horizonRes] = await Promise.all([
-    gFetch(todayUrl, token),
-    gFetch(horizonUrl, token),
-  ]);
-
-  const calendar = timedEvents(todayRes.items ?? []).map((e) => ({
+  const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
+  url.search = new URLSearchParams({
+    singleEvents: 'true', orderBy: 'startTime',
+    timeMin: upcoming ? b.horizonStart : b.todayStart,
+    timeMax: upcoming ? b.horizonEnd : b.todayEnd,
+    maxResults: upcoming ? '10' : '250',
+  }).toString();
+  const result = await gFetch(url.toString(), token);
+  if (!Array.isArray(result.items) || result.items.some((e: GEvent) => !e?.start?.dateTime && !e?.start?.date)) {
+    throw new Error('Missing calendar data');
+  }
+  const rows = timedEvents(result.items).map((e) => ({
+    startsAt: e.start!.dateTime!,
+    when: dayAndDate(e.start!.dateTime!, tz),
     time: formatTime(e.start!.dateTime!, tz),
     title: e.summary ?? '(no title)',
     sub: e.location ?? '',
   }));
-
-  const horizon = timedEvents(horizonRes.items ?? [])
-    .slice(0, 5)
-    .map((e) => ({
-      when: dayAndDate(e.start!.dateTime!, tz),
-      time: formatTime(e.start!.dateTime!, tz),
-      title: e.summary ?? '(no title)',
-      sub: e.location ?? '',
-    }));
-
-  return { calendar, horizon };
+  // Horizon is a limited preview by design. Never represent a truncated day as complete.
+  return { items: upcoming ? rows.slice(0, 5) : rows, partial: !!result.nextPageToken && (!upcoming || rows.length < 5) };
 }
 
 function header(headers: any[], name: string): string {
@@ -111,7 +102,7 @@ export function inboxWindow(
     : { days: 1, maxResults: 8 };
 }
 
-async function fetchEmails(token: string, tz: string): Promise<EmailItem[]> {
+async function fetchEmails(token: string, tz: string) {
   const { days, maxResults } = inboxWindow(tz);
   // category:primary keeps marketing/newsletter mail out of Correspondence.
   const q = `in:inbox newer_than:${days}d category:primary`;
@@ -119,19 +110,22 @@ async function fetchEmails(token: string, tz: string): Promise<EmailItem[]> {
     `https://gmail.googleapis.com/gmail/v1/users/me/threads?q=${encodeURIComponent(q)}&maxResults=${maxResults}`,
     token
   );
+  if (!Array.isArray(list.threads) && !(list.threads == null && list.resultSizeEstimate === 0)) {
+    throw new Error('Missing inbox data');
+  }
   const threads: { id: string }[] = list.threads ?? [];
 
   const detailed = await Promise.all(
     threads.map((t) =>
       gFetch(
-        `https://gmail.googleapis.com/gmail/v1/users/me/threads/${t.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`,
+        `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(t.id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`,
         token
       ).catch(() => null)
     )
   );
 
-  return detailed
-    .filter((d): d is any => !!d?.messages?.length)
+  const items = detailed
+    .filter((d): d is any => Array.isArray(d?.messages) && Array.isArray(d.messages.at(-1)?.payload?.headers))
     .map((d) => {
       const last = d.messages[d.messages.length - 1];
       const headers = last.payload?.headers ?? [];
@@ -139,8 +133,10 @@ async function fetchEmails(token: string, tz: string): Promise<EmailItem[]> {
         from: cleanFrom(header(headers, 'From')),
         subject: header(headers, 'Subject') || '(no subject)',
         snippet: last.snippet ?? '',
+        sentByOwner: Array.isArray(last.labelIds) && last.labelIds.includes('SENT'),
       };
     });
+  return { items, partial: items.length !== threads.length };
 }
 
 async function fetchFiles(token: string, tz: string): Promise<FileItem[]> {
@@ -148,14 +144,19 @@ async function fetchFiles(token: string, tz: string): Promise<FileItem[]> {
     'https://www.googleapis.com/drive/v3/files?orderBy=modifiedByMeTime desc&pageSize=10' +
     '&fields=files(id,name,mimeType,modifiedTime,webViewLink)';
   const res = await gFetch(url, token);
-  return (res.files ?? []).map((f: any) => ({
+  if (!Array.isArray(res.files) || res.files.some((f: any) => typeof f?.name !== 'string')) {
+    throw new Error('Missing file data');
+  }
+  return res.files.map((f: any) => ({
     title: f.name,
     sub: f.modifiedTime ? `Modified ${shortDate(f.modifiedTime, tz)}` : '',
     url: f.webViewLink ?? '',
   }));
 }
 
-const EMPTY: GoogleData = { ok: false, calendar: [], horizon: [], emails: [], files: [] };
+const EMPTY: GoogleData = {
+  sections: {calendar: 'error', horizon: 'error', emails: 'error', files: 'error'},
+  ok: false, calendar: [], horizon: [], emails: [], files: [] };
 
 export async function fetchGoogle(env: Env): Promise<GoogleData> {
   let token: string;
@@ -166,21 +167,25 @@ export async function fetchGoogle(env: Env): Promise<GoogleData> {
   }
   const tz = env.TIMEZONE;
 
-  let ok = true;
-  const [cal, emails, files] = await Promise.all([
-    fetchCalendar(token, tz).catch(() => {
-      ok = false;
-      return { calendar: [] as CalendarItem[], horizon: [] as HorizonItem[] };
-    }),
-    fetchEmails(token, tz).catch(() => {
-      ok = false;
-      return [] as EmailItem[];
-    }),
-    fetchFiles(token, tz).catch(() => {
-      ok = false;
-      return [] as FileItem[];
-    }),
+  const [today, upcoming, inbox, drive] = await Promise.allSettled([
+    fetchCalendar(token, tz, false),
+    fetchCalendar(token, tz, true),
+    fetchEmails(token, tz),
+    fetchFiles(token, tz),
   ]);
-
-  return { ok, calendar: cal.calendar, horizon: cal.horizon, emails, files };
+  function status(result: PromiseSettledResult<{partial: boolean}>): SourceStatus {
+    return result.status === 'rejected' ? 'error' : result.value.partial ? 'partial' : 'ok';
+  }
+  const sections: GoogleData['sections'] = {
+    calendar: status(today), horizon: status(upcoming), emails: status(inbox),
+    files: drive.status === 'fulfilled' ? 'ok' : 'error',
+  };
+  return {
+    ok: Object.values(sections).every((state) => state === 'ok'),
+    sections,
+    calendar: today.status === 'fulfilled' ? today.value.items : [],
+    horizon: upcoming.status === 'fulfilled' ? upcoming.value.items : [],
+    emails: inbox.status === 'fulfilled' ? inbox.value.items : [],
+    files: drive.status === 'fulfilled' ? drive.value : [],
+  };
 }

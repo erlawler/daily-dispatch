@@ -1,3 +1,4 @@
+import { gaps } from '../../frontend/facts.mjs';
 import { providerFetch } from './http';
 // 7am digest delivery: an HTML email via Resend and a phone push via Pushover.
 // Each channel is independent and only fires if its secrets are configured.
@@ -56,8 +57,40 @@ export function decideDigest(
   };
 }
 
+export interface DeliveryDecision {
+  send: boolean;
+  reason: string;
+}
+
+// Whether a freshly built digest is complete enough to go out yet.
+//
+// A source outage never throws: fetchGoogle reports `ok: false` and the build
+// succeeds, so a 7am run could send a briefing with no Schedule in it and claim
+// the day, leaving the catch-up fires nothing to repair. Instead an incomplete
+// build is held for the next fire, so the morning yields one complete digest
+// rather than a punctual but half-empty one.
+//
+// The last fire of the window sends whatever it has: a degraded briefing beats
+// no briefing. `hour < DIGEST_CATCHUP_UNTIL_HOUR` is a safe test for "another
+// fire is still coming" in both CST and CDT, because the cron window covers
+// 7, 8 and 9 local under either offset.
+export function decideDelivery(
+  tz: string,
+  degraded: string[],
+  now = new Date()
+): DeliveryDecision {
+  if (degraded.length === 0) return { send: true, reason: 'complete' };
+
+  const hour = currentHour(tz, now);
+  if (hour < DIGEST_CATCHUP_UNTIL_HOUR) {
+    return { send: false, reason: `holding for ${degraded.join(', ')}, retrying at ${hour + 1}:00 local` };
+  }
+  return { send: true, reason: `last fire of the window, sending without ${degraded.join(', ')}` };
+}
+
 // Names of sources that failed this run (for a "data may be incomplete" note).
-function downSources(d: DashboardData): string[] {
+export function downSources(d: DashboardData): string[] {
+  if (d.sections) return gaps(d);
   return Object.entries(d.sources ?? {})
     .filter(([, v]) => v !== 'ok')
     .map(([k]) => k);
@@ -71,7 +104,7 @@ function esc(s: unknown): string {
 
 // ---- Email (Resend) ----
 
-function emailHTML(d: DashboardData, weekday: string, url: string): string {
+export function emailHTML(d: DashboardData, weekday: string, url: string): string {
   const section = (title: string, rows: string[]) =>
     rows.length
       ? `<h2 style="font:600 13px/1.4 -apple-system,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#5E7158;margin:28px 0 10px">${esc(
@@ -108,7 +141,7 @@ function emailHTML(d: DashboardData, weekday: string, url: string): string {
     }
     ${
       downSources(d).length
-        ? `<p style="font:12px/1.5 -apple-system,sans-serif;color:#A0522D;margin:0 0 8px">⚠ Unreachable this morning: ${esc(downSources(d).join(', '))} — sections may be incomplete.</p>`
+        ? `<p style="font:12px/1.5 -apple-system,sans-serif;color:#A0522D;margin:0 0 8px">Some sources are incomplete. Check those services before acting.</p>`
         : ''
     }
     ${section('The Schedule', cal)}
@@ -134,7 +167,7 @@ async function sendEmail(env: Env, d: DashboardData, weekday: string): Promise<s
     body: JSON.stringify({
       from,
       to: [env.DIGEST_TO],
-      subject: `The Daily Dispatch — ${weekday}`,
+      subject: `The Daily Dispatch | ${weekday}`,
       html: emailHTML(d, weekday, dashboardUrl(env)),
     }),
   });
@@ -143,18 +176,10 @@ async function sendEmail(env: Env, d: DashboardData, weekday: string): Promise<s
 
 // ---- Push (Pushover) ----
 
-function pushText(d: DashboardData): string {
-  const counts = [
-    `${d.calendar.length} today`,
-    `${d.horizon.length} ahead`,
-    `${d.emails.length} emails`,
-    `${d.tasks.length} tasks`,
-  ].join(' · ');
-  const first = d.calendar[0] ? `\nFirst: ${d.calendar[0].time} ${d.calendar[0].title}` : '';
-  const glance = d.glance ? `${d.glance}\n` : '';
-  const down = downSources(d);
-  const warn = down.length ? `\n⚠ unreachable: ${down.join(', ')}` : '';
-  return `${glance}${counts}${first}${warn}`.slice(0, 1000);
+export function pushText(d: DashboardData): string {
+  const first = d.sections.calendar === 'ok' && d.calendar[0];
+  const next = first ? `\nFirst timed event today at ${first.time} · ${first.title}` : '';
+  return (d.glance + next).slice(0, 1000);
 }
 
 async function sendPush(env: Env, d: DashboardData, weekday: string): Promise<string> {
@@ -165,7 +190,7 @@ async function sendPush(env: Env, d: DashboardData, weekday: string): Promise<st
     body: new URLSearchParams({
       token: env.PUSHOVER_TOKEN,
       user: env.PUSHOVER_USER,
-      title: `The Daily Dispatch — ${weekday}`,
+      title: `The Daily Dispatch | ${weekday}`,
       message: pushText(d),
       url: dashboardUrl(env),
       url_title: 'Open dispatch',

@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,300..900,0..100;1,9..144,300..900,0..100&family=Instrument+Sans:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./desk.css">
 <style>
 :root {
   --paper: #F4EFE6;
@@ -527,7 +528,7 @@ body::before {
   <section class="hero">
     <div class="hero-text">
       <span class="dropcap" id="dropcap">G</span>
-      <span id="editorial">Good morning. Today's edition gathers your meetings, correspondence, and quiet tasks in one calm place. Begin where you can. The rest will keep.</span>
+      <span id="editorial">athering today’s edition. Coverage will appear with your briefing.</span>
     </div>
     <aside class="hero-aside">
       <div class="label">At a Glance</div>
@@ -538,6 +539,8 @@ body::before {
       </div>
     </aside>
   </section>
+
+  <div id="desk" aria-label="Briefing decisions" role="region"></div>
 
   <!-- === SCHEDULE + HORIZON === -->
   <section class="section">
@@ -666,26 +669,12 @@ setInterval(updateClock, 30000);
 
 // === Editorial intro by time of day ===
 function setEditorial() {
-  let lead, dropcap;
-  if (hour < 11) {
-    lead = "Good morning, Eric. Today's edition gathers your meetings, correspondence, and quiet tasks into one calm place. Begin where you can. The rest will keep.";
-    dropcap = "G";
-  } else if (hour < 14) {
-    lead = "Midday. A pause is permitted. Below, what the day has held so far and what still asks for your attention. Take it one column at a time.";
-    dropcap = "M";
-  } else if (hour < 18) {
-    lead = "Afternoon settles in. A few items remain on the docket; most can wait until tomorrow. Read what matters and let the rest be.";
-    dropcap = "A";
-  } else if (hour < 21) {
-    lead = "Easing into evening. The day's correspondence and counsel are gathered here. Close the laptop when you can. Raven and the dogs are waiting.";
-    dropcap = "E";
-  } else {
-    lead = "Late hours. Whatever remains, mark it for the morning. Rest is also a discipline. Tomorrow's edition will arrive.";
-    dropcap = "L";
-  }
+  const greeting = hour < 12 ? "Good morning." : hour < 18 ? "Good afternoon." : "Good evening.";
+  const lead = greeting + " Start with the timed commitments, then review the requests that need a decision. Check coverage before relying on the briefing.";
   document.getElementById("editorial").textContent = lead.substring(1);
-  document.getElementById("dropcap").textContent = dropcap;
+  document.getElementById("dropcap").textContent = lead[0];
 }
+const deskModule = import("./desk.mjs").catch(() => null);
 setEditorial();
 
 // === Weather (open-meteo, no key needed) ===
@@ -746,6 +735,7 @@ async function loadAll({ refresh = false } = {}) {
   let retryAfter = 0;
   refreshBtn.classList.add("spinning");
 
+  document.getElementById("desk").replaceChildren();
   // Reset to skeletons
   ["calendar-list", "horizon-list", "email-list", "task-list", "notion-list", "file-list"].forEach(id => {
     document.getElementById(id).innerHTML = '<div class="skel tall"></div><div class="skel tall"></div>';
@@ -763,6 +753,14 @@ async function loadAll({ refresh = false } = {}) {
     const payload = await resp.json();
     if (payload && payload.error) throw new Error(payload.error);
     render(payload);
+    const desk = await deskModule;
+    const root = document.getElementById("desk");
+    try {
+      if (!desk || !payload.sections) throw new Error();
+      desk.mountDesk(root, payload);
+    } catch {
+      root.textContent = "Priority view unavailable. Check the sections below.";
+    }
   } catch (err) {
     renderError(retryAfter ? "Please wait a moment before refreshing again." : "Dashboard unavailable. Please retry shortly.");
   } finally {
@@ -773,18 +771,10 @@ async function loadAll({ refresh = false } = {}) {
 }
 
 function render(d) {
-  // Per-source health: a dead connection should say so, not impersonate a quiet day.
-  const down = s => !!(d.sources && d.sources[s] === "error");
-  const googleMsg  = down("google")  ? "Can't reach Google right now — the connection likely needs re-auth." : null;
-  const todoistMsg = down("todoist") ? "Can't reach Todoist right now — check the connection." : null;
-  const notionMsg  = down("notion")  ? "Can't reach Notion right now — check the connection." : null;
-
-  // Glance
-  if (d.glance) {
-    document.getElementById("glance").innerHTML = `<p>${escape(d.glance)}</p>`;
-  } else {
-    document.getElementById("glance").innerHTML = '<p class="empty">An open road.</p>';
-  }
+  const down = key => d.sections?.[key] !== "ok";
+  const empty = (key, text) => down(key) ? "Data missing or incomplete. Check the source." : text;
+  document.getElementById("glance").textContent = d.sections && d.glance
+    ? d.glance : "Summary unavailable. Check coverage below.";
 
   // Calendar (timeline format)
   renderList("calendar-list", d.calendar, item => `
@@ -795,7 +785,7 @@ function render(d) {
         ${item.sub ? `<div class="entry-sub">${escape(item.sub)}</div>` : ""}
       </div>
     </div>
-  `, googleMsg || "Nothing on the calendar. A clean slate.");
+  `, empty("calendar", "No timed, busy events returned today."));
 
   // Horizon (upcoming after today)
   renderList("horizon-list", d.horizon, item => `
@@ -806,7 +796,7 @@ function render(d) {
         ${item.sub ? `<div class="entry-sub">${escape(item.sub)}</div>` : ""}
       </div>
     </div>
-  `, googleMsg || "The week ahead is open.");
+  `, empty("horizon", "No timed events in this preview."));
 
   // Emails
   renderList("email-list", d.emails, item => `
@@ -815,7 +805,7 @@ function render(d) {
       <div class="entry-title">${escape(item.subject || "(no subject)")}</div>
       ${item.snippet ? `<div class="entry-sub">${escape(item.snippet)}</div>` : ""}
     </div>
-  `, googleMsg || "The inbox is quiet.");
+  `, empty("emails", "No recent primary threads returned."));
 
   // Tasks (Todoist work items)
   renderList("task-list", d.tasks, item => `
@@ -823,7 +813,7 @@ function render(d) {
       <div class="entry-title">${escape(item.title)}</div>
       ${item.sub ? `<div class="entry-sub">${escape(item.sub)}</div>` : ""}
     </div>
-  `, todoistMsg || "No open work items. Rare and good.");
+  `, empty("tasks", "No tasks returned for today or overdue."));
 
   // Notion (recent pages) — title links to the page when a URL is present
   renderList("notion-list", d.notion, item => `
@@ -831,7 +821,7 @@ function render(d) {
       <div class="entry-title">${titleHTML(item)}</div>
       ${item.sub ? `<div class="entry-sub">${escape(item.sub)}</div>` : ""}
     </div>
-  `, notionMsg || "Notion is quiet.");
+  `, empty("notion", "No recent pages returned."));
 
   // Files — title links to the Drive file when a URL is present
   renderList("file-list", d.files, item => `
@@ -839,7 +829,7 @@ function render(d) {
       <div class="entry-title">${titleHTML(item)}</div>
       ${item.sub ? `<div class="entry-sub">${escape(item.sub)}</div>` : ""}
     </div>
-  `, googleMsg || "The archive is still.");
+  `, empty("files", "No recent files returned."));
 
   // Spotify
   renderSpotify(d.spotify, down("spotify"));
@@ -859,7 +849,7 @@ function renderSpotify(s, isDown) {
 
   if (isDown) {
     titleEl.textContent = "Off the air";
-    subEl.textContent = "Can't reach Spotify right now — the connection likely needs re-auth.";
+    subEl.textContent = "Spotify data unavailable. Check the connection.";
     recentEl.innerHTML = "";
     disc.classList.remove("playing");
     return;
@@ -927,7 +917,7 @@ function renderError(msg) {
   });
   document.getElementById("glance").innerHTML = `<p class="empty">Couldn't gather today's data.</p>`;
   document.getElementById("np-title").textContent = "Off the air";
-  document.getElementById("np-sub").textContent = "Spotify reconnects on next refresh.";
+  document.getElementById("np-sub").textContent = "Spotify data unavailable.";
   document.getElementById("np-recent").innerHTML = "";
   document.getElementById("np-disc").classList.remove("playing");
 }

@@ -9,7 +9,9 @@ import {onRequest} from '../../functions/api/dashboard.js';
 
 vi.mock('../src/dashboard', () => ({buildDashboard: vi.fn()}));
 const build = vi.mocked(buildDashboard);
-const payload = {glance: 'Fixture only', calendar: [], horizon: [], emails: [], tasks: [], notion: [], files: [], spotify: {playing: null, recent: []}, sources: {google: 'ok', notion: 'ok', todoist: 'ok', spotify: 'ok'}, generated_at: '2026-10-22T00:00:00Z'} as Awaited<ReturnType<typeof buildDashboard>>;
+const payload = {mode: 'rules', emphasis: 'calendar', elapsedMs: 1, sections: {
+  calendar: 'ok', horizon: 'ok', emails: 'ok', files: 'ok', tasks: 'ok', notion: 'ok', spotify: 'ok',
+}, glance: 'Fixture only', calendar: [], horizon: [], emails: [], tasks: [], notion: [], files: [], spotify: {playing: null, recent: []}, sources: {google: 'ok', notion: 'ok', todoist: 'ok', spotify: 'ok'}, generated_at: '2026-10-22T00:00:00Z'} as Awaited<ReturnType<typeof buildDashboard>>;
 function environment() {
   const values = new Map<string, string>();
   const kv = {
